@@ -2488,7 +2488,8 @@ _browser_write_server() {
 // there full Chromium crashes whenever a context closes (it closes an
 // NSWindow), which drops every connected session. The headless shell opens
 // no windows. --use-angle=metal puts it on the GPU instead of SwiftShader.
-// If the browser exits anyway, it is relaunched on the same URL.
+// If the browser exits anyway, it is relaunched on the same URL, but not in
+// a loop: after 3 exits within 2 minutes the server stops and says so.
 const { chromium } = require("@playwright/test");
 const wsPath = "/" + require("crypto").randomBytes(8).toString("hex");
 const fatal = e => { console.error(e); process.exit(1); };
@@ -2496,8 +2497,19 @@ async function serve() {
   const s = await chromium.launchServer({ channel: "chromium-headless-shell", headless: true, args: ["--use-angle=metal"],
     host: "127.0.0.1", port: '"$BROWSER_PORT"', wsPath });
   console.log("Listening on " + s.wsEndpoint());
-  s.on("close", () => { console.log(new Date().toISOString() + " browser exited - relaunching"); setTimeout(() => serve().catch(fatal), 1000); });
+  s.on("close", () => {
+    const now = Date.now();
+    exits.push(now);
+    while (exits.length && now - exits[0] > 120000) exits.shift();
+    if (exits.length >= 3) {
+      console.log(new Date().toISOString() + " browser exited 3 times within 2 minutes - stopping the server instead of relaunching it again. Its output is above; start it again with: aibox browser");
+      process.exit(2);
+    }
+    console.log(new Date().toISOString() + " browser exited - relaunching");
+    setTimeout(() => serve().catch(fatal), 1000);
+  });
 }
+const exits = [];
 serve().catch(fatal);
 EOF
 cat > README.md <<"EOF"
